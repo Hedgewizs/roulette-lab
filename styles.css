@@ -116,4 +116,25 @@ summary{cursor:pointer;font-weight:700;color:var(--gold)}
 .center{text-align:center}
 .muted{color:var(--cream-dim)}
 .mt{margin-top:18px}
-@media(max-width:560px){.hero h1{font-size:1.8rem}.rgrid{grid-template-columns:40px repeat(12,1fr)}.rnum{font-size:.68rem}}
+@media(max-width:560px){.hero h1{font-size:1.8rem}.rlayout{overflow-x:auto;padding:10px}.rgrid{min-width:400px;grid-template-columns:36px repeat(12,1fr);gap:2px}.rnum{font-size:.75rem}.rout{font-size:.72rem;padding:8px 2px}}
+
+/* ---------- mobile nav (hamburger) ---------- */
+.navtoggle{display:none;background:transparent;border:1px solid var(--gold-dim);color:var(--gold);border-radius:8px;padding:6px 12px;font-size:1.15rem;line-height:1;cursor:pointer;min-width:44px;min-height:40px}
+.navlinks{display:contents}
+@media(max-width:720px){
+  .navtoggle{display:block}
+  .navlinks{display:none}
+  .nav.open .navlinks{display:flex;flex-direction:column;flex-basis:100%;gap:2px;padding:8px 0 4px}
+  .nav.open a.nl{display:block;padding:11px 12px;font-size:1rem}
+  .langbtn{min-height:40px}
+}
+
+/* ---------- mobile forms: stack rows full-width ---------- */
+@media(max-width:560px){
+  .rowflex{flex-direction:column;align-items:stretch}
+  .rowflex label.f{width:100%}
+  .rowflex input[type=number],.rowflex input[type=text],.rowflex select{max-width:none!important;width:100%!important}
+  .rowflex .btn.small.danger{align-self:flex-start;width:auto;min-width:44px;min-height:44px}
+  .checkrow{justify-content:flex-start;text-align:left}
+  .checkrow label{flex:1}
+}

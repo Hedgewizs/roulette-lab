@@ -18,6 +18,7 @@
 <link rel="stylesheet" href="styles.css">
 <script src="i18n.js"></script>
 <script src="roulette-wheel.js"></script>
+<script src="share.js"></script>
 <script>
 Object.assign(I18N.en,{
   sim_title:"Wheel Simulator", sim_intro:"Pick your wheel — single, double, or triple zero — then pick a chip, click the layout, spin. The edge is printed on every wheel.",
@@ -42,6 +43,10 @@ Object.assign(I18N.en,{
   tiers:"Tiers du Cylindre",
   orphelins:"Orphelins",
   jeuzero:"Jeu Zéro",
+  batch_title:"Batch test", batch_desc:"Repeat one flat bet across the current wheel. The wheel is the one selected above.",
+  b_bet:"Bet", b_num:"Number", b_unit:"Unit", b_spins:"Spins", b_bank:"Bankroll",
+  b_run:"Run batch", b_copy:"Copy Share Link", b_png:"Download Proof Card (PNG)",
+  b_note:"RNG is not seeded — results are not reproducible.",
 });
 Object.assign(I18N.zh,{
   sim_title:"輪盤模擬器", sim_intro:"選你的輪盤——單零、雙零或三零——選籌碼、點版面、轉動。每個輪盤的優勢都印在上面。",
@@ -66,6 +71,10 @@ Object.assign(I18N.zh,{
   tiers:"Tiers du Cylindre",
   orphelins:"Orphelins",
   jeuzero:"Jeu Zéro",
+  batch_title:"批量測試", batch_desc:"在目前選定的輪盤上，重複同一種平注。",
+  b_bet:"注項", b_num:"號碼", b_unit:"注碼", b_spins:"轉數", b_bank:"賭本",
+  b_run:"開始批量", b_copy:"複製分享連結", b_png:"下載結果卡（PNG）",
+  b_note:"RNG 未設種子——結果無法重現。",
 });
 const OUTSIDE = [
   {id:'d1', pay:2, label:'dozen1', test:n=>n>=1&&n<=12},
@@ -302,10 +311,148 @@ function wireChips(){
     });
   });
 }
+/* ---------- batch test + share ---------- */
+const SHARE_KEYS = ['variant','bet','num','unit','spins','bank','lp'];
+let sharedParams = LabShare.read(SHARE_KEYS);
+let lastBatch = null;
+function shareValues(){
+  return {
+    variant: variant, bet: document.getElementById('b_bet').value,
+    num: document.getElementById('b_num').value,
+    unit: document.getElementById('b_unit').value,
+    spins: document.getElementById('b_spins').value,
+    bank: document.getElementById('b_bank').value,
+    lp: document.getElementById('lapartage').checked ? '1' : ''
+  };
+}
+function batchValue(id, fallback, min, max) {
+  const n=Number(document.getElementById(id).value);
+  return Number.isFinite(n) && n>=min && n<=max ? n : fallback;
+}
+function copyShare(){ LabShare.copyLink(document.getElementById('b_copy'), shareValues(), document.getElementById('b_note')); }
+function betResult(kind, n, num){
+  if(kind==='straight') return {win:String(n)===String(num), pay:35};
+  if(isZero(n)) return {win:false, pay:0, zero:true};
+  if(kind==='red') return {win:isRed(n), pay:1};
+  if(kind==='black') return {win:!isRed(n), pay:1};
+  if(kind==='odd') return {win:n%2===1, pay:1};
+  if(kind==='even') return {win:n%2===0, pay:1};
+  if(kind==='low') return {win:n>=1&&n<=18, pay:1};
+  if(kind==='high') return {win:n>=19&&n<=36, pay:1};
+  if(kind==='dozen1') return {win:n>=1&&n<=12, pay:2};
+  if(kind==='dozen2') return {win:n>=13&&n<=24, pay:2};
+  if(kind==='dozen3') return {win:n>=25&&n<=36, pay:2};
+  if(kind==='col1') return {win:n%3===1, pay:2};
+  if(kind==='col2') return {win:n%3===2, pay:2};
+  if(kind==='col3') return {win:n%3===0, pay:2};
+  return {win:false, pay:0};
+}
+function runBatch(){
+  const v=variant, kind=document.getElementById('b_bet').value;
+  const num=document.getElementById('b_num').value.trim();
+  const unit=batchValue('b_unit',5,1,1000000);
+  const spins=Math.floor(batchValue('b_spins',1000,1,10000));
+  const bank=batchValue('b_bank',1000,1,100000000);
+  const zh=LANG==='zh';
+  lastBatch=null;
+  document.getElementById('b_chart').style.display='none';
+  if(kind==='straight' && !wheelOrder(v).some(n=>String(n)===num) || bank<unit){
+    document.getElementById('b_out').textContent=bank<unit
+      ? (zh?'起始賭本不足以下一注。':'Starting bankroll does not cover one bet.')
+      : (zh?'此號碼不在目前的輪盤上。':'This number does not exist on the selected wheel.');
+    return;
+  }
+  const betLabel=document.getElementById('b_bet').selectedOptions[0].text;
+  const lp=document.getElementById('lapartage').checked && v==='eu';
+  let bal=bank, peak=bank, maxDD=0, wins=0, losses=0, busted=false;
+  const nets=[];
+  for(let i=0;i<spins;i++){
+    const n=spinWheel(v);
+    const r=betResult(kind,n,num);
+    let delta;
+    if(r.zero && lp && ['red','black','odd','even','low','high'].indexOf(kind)>=0) delta=-unit/2;
+    else delta = r.win ? unit*r.pay : -unit;
+    bal += delta; nets.push(delta);
+    if(delta>0) wins++; else if(delta<0) losses++;
+    if(bal>peak) peak=bal;
+    if(peak-bal>maxDD) maxDD=peak-bal;
+    if(bal<unit){ busted=true; break; }
+  }
+  const played=nets.length;
+  const pl=bal-bank;
+  lastBatch={variant:v,kind:kind,betLabel:betLabel,num:num,unit:unit,spins:spins,played:played,bank:bank,bal:bal,pl:pl,
+             wins:wins,losses:losses,maxDD:maxDD,busted:busted,nets:nets,lp:lp};
+  document.getElementById('b_out').innerHTML =
+    '<b>'+(zh?'批量完成':'Batch complete')+'</b> · '+played+(zh?' 轉':' spins')+' · '+
+    (zh?'最終損益':'Final P&L')+': <span class="'+(pl>=0?'pos':'neg')+'">'+(pl>=0?'+':'')+'$'+pl.toFixed(2)+'</span>'+
+    ' · '+(zh?'勝率':'Win rate')+' '+(played?(100*wins/played).toFixed(1):'0')+'%'+
+    (busted?' · <span class="neg">'+(zh?'賭本不足以下一注':'Insufficient bankroll for next bet')+'</span>':'');
+  drawBatchChart(nets);
+}
+function drawBatchChart(nets){
+  const cv=document.getElementById('b_chart'); if(!cv) return;
+  cv.style.display='block';
+  const w=cv.width=cv.offsetWidth||600, h=cv.height=190;
+  const ctx=cv.getContext('2d'); ctx.clearRect(0,0,w,h);
+  const bins=40, lo=Math.min.apply(null,nets), hi=Math.max.apply(null,nets);
+  const counts=new Array(bins).fill(0);
+  const span=(hi-lo)||1;
+  nets.forEach(function(v){ var b=Math.floor((v-lo)/span*bins); if(b<0)b=0; if(b>=bins)b=bins-1; counts[b]++; });
+  const mx=Math.max.apply(null,counts)||1;
+  for(let i=0;i<bins;i++){
+    const bh=(counts[i]/mx)*(h-20);
+    ctx.fillStyle = i<bins/2 ? '#a33' : '#2e8b57';
+    ctx.fillRect(i*(w/bins)+1, h-bh-10, Math.max(1,(w/bins)-2), bh);
+  }
+  ctx.strokeStyle='rgba(255,255,255,.2)'; ctx.beginPath(); ctx.moveTo(0,h-10); ctx.lineTo(w,h-10); ctx.stroke();
+}
+function downloadPNG(){
+  if(!lastBatch){ document.getElementById('b_note').textContent = LANG==='zh' ? '先跑一次批量，PNG 需要真實結果。' : 'Run a batch first — the PNG needs real results.'; return; }
+  const zh = LANG==='zh';
+  const b=lastBatch;
+  const rows=[
+    [zh?'輪盤':'Wheel', VARIANTS[b.variant][zh?'zh':'en']],
+    [zh?'注項':'Bet', b.betLabel+(b.kind==='straight'?' '+b.num:'')],
+    [zh?'注碼':'Unit', '$'+b.unit],
+    [zh?'轉數':'Spins', String(b.played)],
+    [zh?'起始賭本':'Starting bankroll', '$'+b.bank],
+    [zh?'最終賭本':'Final bankroll', '$'+b.bal.toFixed(2)],
+    [zh?'勝率':'Win rate', (b.played?(100*b.wins/b.played).toFixed(1):'0')+'%'],
+    [zh?'最大回撤':'Max drawdown', '$'+b.maxDD.toFixed(0)]
+  ];
+  LabShare.downloadPNG({
+    title: zh?'輪盤批量結果':'Roulette batch result',
+    subtitle: zh?'單一平注，重複多次':'One flat bet, repeated',
+    rows: rows, histogram: b.nets, lang: LANG, lab: 'Roulette Lab',
+    filename: 'roulette-batch',
+    note: zh?'RNG 未設種子——分享連結只重現設定，不重現結果。':'RNG is not seeded — the share link reproduces settings, not results.',
+    noteEl: document.getElementById('b_note')
+  });
+}
+function hydrateShare(){
+  if(!Object.keys(sharedParams).length) return;
+  if(Object.hasOwn(VARIANTS,sharedParams.variant)) setVariant(sharedParams.variant);
+  ['bet','num','unit','spins','bank'].forEach(function(k){
+    const input=document.getElementById('b_'+k), value=sharedParams[k];
+    if(value===undefined) return;
+    if(input.tagName==='SELECT') {
+      if([...input.options].some(option=>option.value===value)) input.value=value;
+    } else if(k==='num') {
+      if(wheelOrder(variant).some(n=>String(n)===value)) input.value=value;
+    } else if(Number.isFinite(Number(value)) && Number(value)>=Number(input.min) && Number(value)<=Number(input.max)) input.value=value;
+  });
+  if(sharedParams.lp==='1' && variant==='eu') document.getElementById('lapartage').checked=true;
+  document.getElementById('b_note').textContent = LANG==='zh' ? '已載入分享設定——RNG 未設種子，結果可能不同。' : 'Loaded shared settings — RNG is not seeded, results may differ.';
+  if(sharedParams.spins) setTimeout(runBatch,80);
+}
+
 function onLangChange(){ buildLayout(); renderEdge(); renderBets(); renderStats(); renderCallBets(); }
 </script>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 rx=%2220%22 fill=%22%230b1120%22/><text x=%2250%22 y=%2274%22 font-size=%2262%22 text-anchor=%22middle%22>🎡</text></svg>">
 <link rel="canonical" href="https://roulette.iamthecasino.com/simulator.html">
+<link rel="alternate" hreflang="en" href="https://roulette.iamthecasino.com/simulator.html">
+<link rel="alternate" hreflang="zh-Hant" href="https://roulette.iamthecasino.com/tw/simulator.html">
+<link rel="alternate" hreflang="x-default" href="https://roulette.iamthecasino.com/simulator.html">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -354,6 +501,32 @@ function onLangChange(){ buildLayout(); renderEdge(); renderBets(); renderStats(
     <button class="btn small" onclick="newSession()" data-i18n="new_session">New session</button></div>
     <div class="stat-grid" id="bank" style="margin-top:14px"></div>
   </div>
+  <div class="card" id="batch-card" style="margin-top:16px">
+    <h3 style="color:var(--gold);margin-top:0" data-i18n="batch_title">Batch test</h3>
+    <p class="muted" style="font-size:.9rem;margin-top:0" data-i18n="batch_desc">Repeat one flat bet across the current wheel. The wheel is the one selected above.</p>
+    <div class="rowflex">
+      <label class="f"><span data-i18n="b_bet">Bet</span><br><select id="b_bet">
+        <option value="red">Red 紅</option><option value="black">Black 黑</option>
+        <option value="odd">Odd 單</option><option value="even">Even 雙</option>
+        <option value="low">1–18 低</option><option value="high">19–36 高</option>
+        <option value="dozen1">Dozen 1 第一打</option><option value="dozen2">Dozen 2 第二打</option><option value="dozen3">Dozen 3 第三打</option>
+        <option value="col1">Column 1 第一列</option><option value="col2">Column 2 第二列</option><option value="col3">Column 3 第三列</option>
+        <option value="straight">Straight 單一號碼</option>
+      </select></label>
+      <label class="f"><span data-i18n="b_num">Number</span><br><input type="text" inputmode="numeric" maxlength="3" id="b_num" value="17" style="width:90px"></label>
+      <label class="f"><span data-i18n="b_unit">Unit</span><br><input type="number" id="b_unit" min="1" max="1000000" value="5" style="width:90px"></label>
+      <label class="f"><span data-i18n="b_spins">Spins</span><br><select id="b_spins"><option>100</option><option selected>1000</option><option>10000</option></select></label>
+      <label class="f"><span data-i18n="b_bank">Bankroll</span><br><input type="number" id="b_bank" min="1" max="100000000" value="1000" style="width:110px"></label>
+    </div>
+    <div class="mt"><button class="btn" id="b_run" onclick="runBatch()" data-i18n="b_run">Run batch</button></div>
+    <div id="b_out" class="mt" style="font-size:.9rem"></div>
+    <canvas id="b_chart" class="chart" style="display:none;height:190px;margin-top:12px"></canvas>
+    <div class="rowflex" style="margin-top:12px">
+      <button class="btn small" id="b_copy" onclick="copyShare()" data-i18n="b_copy">Copy Share Link</button>
+      <button class="btn small" id="b_png" onclick="downloadPNG()" data-i18n="b_png">Download PNG</button>
+    </div>
+    <p id="b_note" class="muted" style="font-size:.75rem;margin:.6rem 0 0" data-i18n="b_note">RNG is not seeded — results are not reproducible.</p>
+  </div>
 </div>
 <div>
   <div class="card"><h3 style="color:var(--gold);margin-top:0">🎯 <span data-i18n="chip">Chip</span></h3>
@@ -383,6 +556,6 @@ function onLangChange(){ buildLayout(); renderEdge(); renderBets(); renderStats(
 </section></div>
 <script>document.write(adSlot());</script>
 <script>document.write(footerHTML());</script>
-<script>buildLayout();renderEdge();drawWheel(document.getElementById('wheel'),0,-1,'eu');renderBets();renderStats();renderCallBets();wireChips();</script>
+<script>buildLayout();renderEdge();drawWheel(document.getElementById('wheel'),0,-1,'eu');renderBets();renderStats();renderCallBets();wireChips();hydrateShare();</script>
 </body>
 </html>
